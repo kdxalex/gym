@@ -200,13 +200,13 @@ const DAY = 864e5;
 const G = ['Brust','Rücken','Schultern','Arme','Beine','Core'];
 const GC = ['#FF6B4A','#4DA3FF','#A08CFF','#FFB020','#2ED3A0','#FF5C9A'];
 const BB = ['Bankdrücken','Kniebeuge','Kreuzheben','Langhantelrudern','Rumänisches Kreuzheben','Schulterdrücken'];
-const TYPES = {w:'Gewicht', bw:'Körpergewicht (+ Zusatz)', time:'Zeit'};
+const TYPES = {w:'Gewicht', bw:'Körpergewicht (± Zusatz/Hilfe)', time:'Zeit'};
 const MOODS = [['ti-mood-sad','Mies'],['ti-mood-empty','Naja'],['ti-mood-smile','Okay'],['ti-mood-happy','Gut'],['ti-mood-crazy-happy','Top']];
 const BK = [['Gewicht','kg'],['Brust','cm'],['Arm','cm'],['Taille','cm'],['Oberschenkel','cm']];
 
 // ---------- Startdaten (nur beim allerersten Öffnen) ----------
 function defaults(){
-  const ex = [['Bankdrücken',0],['Schrägbankdrücken KH',0],['Butterfly',0],['Schulterdrücken',2],['Seitheben',2],['Face pulls',2],
+  const ex = [['Bankdrücken',0],['Schrägbankdrücken KH',0],['Butterfly',0],['Dips',0,'bw'],['Schulterdrücken',2],['Seitheben',2],['Face pulls',2],
     ['Trizepsdrücken Kabel',3],['Bizepscurls',3],['Klimmzüge',1,'bw'],['Langhantelrudern',1],['Latzug',1],['Kreuzheben',1],
     ['Kniebeuge',4],['Rumänisches Kreuzheben',4],['Beinpresse',4],['Beinbeuger',4],['Wadenheben',4],['Plank',5,'time']]
     .map(e => ({n:e[0], g:e[1], t:e[2]||'w', note:''}));
@@ -226,6 +226,8 @@ let {ex, plans, hist, bw, act, rest} = D;
 let meas = D.meas || [], goals = D.goals || [], lb = D.lb || 0, snz = D.snz || 0;
 // ältere Daten auf das neue Format bringen
 ex.forEach(e => { if (!e.t) e.t = e.n==='Klimmzüge' ? 'bw' : e.n==='Plank' ? 'time' : 'w'; if (e.note===undefined) e.note=''; });
+// Dips nachrüsten, falls noch nicht vorhanden
+if (!ex.some(e => e.n.toLowerCase()==='dips')) ex.push({n:'Dips', g:0, t:'bw', note:''});
 function save(){
   try { localStorage.setItem(KEY, JSON.stringify({ex, plans, hist, bw, meas, goals, act, rest, lb, snz})); } catch(e){}
 }
@@ -268,7 +270,7 @@ function vol(h){ return h.x.reduce((a,x) => a+xvol(x,h.d), 0); }
 function fs(e,s){
   const t=TY(e);
   if (t==='time') return (s.w>0 ? nf(s.w)+' kg · ' : '') + s.r + ' s';
-  if (t==='bw') return (s.w>0 ? '+'+nf(s.w) : s.w<0 ? nf(s.w) : 'KG') + ' × ' + s.r;
+  if (t==='bw') return (s.w>0 ? '+'+nf(s.w) : s.w<0 ? '−'+nf(-s.w) : 'KG') + ' × ' + s.r;
   return nf(s.w) + ' × ' + s.r;
 }
 // Wertung für Bestwerte: Gewicht zählt, bei gleichem Gewicht mehr Wiederholungen; bei Zeit die Sekunden
@@ -282,7 +284,8 @@ function sug(e,tr){
   const p = prev(e), t=TY(e); if (!p) return null;
   if (t==='time'){ const mr=Math.max(...p.map(s => s.r)); if (tr && p.every(s => s.r>=tr)) return {w:p[0].w, r:mr+5, up:true, lbl:(mr+5)+' s'}; return {up:false}; }
   const mx = Math.max(...p.map(s => s.w));
-  if (tr && mx>0 && p.every(s => s.r>=tr)){ const w = mx + (t==='w' && mx<30 ? 1 : 2.5); return {w, r:tr, up:true, lbl:(t==='bw'?'+':'')+nf(w)+' kg'}; }
+  if (tr && (mx>0 || (t==='bw' && mx<0)) && p.every(s => s.r>=tr)){ const w = mx + (t==='w' && mx<30 ? 1 : 2.5); if (t==='bw' && mx<0) return {w:Math.min(0,mx+2.5), r:tr, up:true, lbl:Math.min(0,mx+2.5)<0 ? 'nur noch '+nf(-Math.min(0,mx+2.5))+' kg Hilfe' : 'ohne Hilfe'};
+    return {w, r:tr, up:true, lbl:(t==='bw'?'+':'')+nf(w)+' kg'}; }
   return {w:mx, r:null, up:false};
 }
 // Stillstand: die letzten 3 Einheiten nicht besser als alles davor
@@ -382,9 +385,13 @@ function plateViz(w){
 const newSet = () => ({w:'', r:'', d:false, wu:false});
 function start(pi){
   act = {p: pi<0 ? 'Freies Training' : plans[pi].n, t0: Date.now(), f:null, n:'',
-    x: pi<0 ? [] : plans[pi].it.map(i => ({e:i.e, tr:i.r, t:i.s+' × '+i.r+(TY(i.e)==='time'?' s':''), ui:'', s:Array.from({length:i.s}, newSet)}))};
+    x: pi<0 ? [] : plans[pi].it.map(i => ({e:i.e, as:isAs(i.e), tr:i.r, t:i.s+' × '+i.r+(TY(i.e)==='time'?' s':''), ui:'', s:Array.from({length:i.s}, newSet)}))};
   tab='train'; conf=''; lastProg=0; render();
 }
+// Hilfsgewicht (z. B. Band/Maschine bei Klimmzügen & Dips) wird als negatives Gewicht gespeichert
+function isAs(e){ const p=prev(e); return !!(TY(e)==='bw' && p && p.some(s => s.w<0)); }
+const wv = (y,s) => (num(s.w)||0) * (y.as && TY(y.e)==='bw' ? -1 : 1);
+function asSet(i,v){ act.x[i].as=v; render(); }
 function setv(i,j,k,v){
   act.x[i].s[j][k] = v; save();
   const y = act.x[i];
@@ -395,6 +402,7 @@ function ph(i,j){
   const y=act.x[i], g=sug(y.e,y.tr), p=prev(y.e); let w=null, r=null;
   if (g && g.up){ w=g.w; r=g.r; }
   else { const ps = p ? p[Math.min(j,p.length-1)] : null; if (ps){ w=ps.w; r=ps.r; } else r=y.tr||null; }
+  if (w!==null && TY(y.e)==='bw') w=Math.abs(w);   // im Eingabefeld immer positiv, Richtung kommt vom Schalter
   for (let q=j-1;q>=0;q--){ const s=y.s[q]; if (s.wu) continue; if (s.w!==''){ w=num(s.w); break; } }
   return {w, r};
 }
@@ -404,7 +412,7 @@ function stepv(i,j,k,d){
   const y=act.x[i], s=y.s[j], t=TY(y.e), h=ph(i,j);
   const cur = s[k]!=='' ? num(s[k]) : (k==='w' ? (h.w!==null?h.w:0) : (h.r!==null?h.r:0));
   let v = (cur||0) + d*steps(i)[k];
-  if (k==='r' || t!=='bw') v=Math.max(0,v);
+  v=Math.max(0,v);
   s[k] = k==='w' ? nf(v) : String(Math.round(v));
   render();
 }
@@ -423,9 +431,10 @@ function tick(i,j){
 }
 function wu(i,j){ act.x[i].s[j].wu = !act.x[i].s[j].wu; render(); }
 function ui(i,k){ act.x[i].ui = act.x[i].ui===k ? '' : k; render(); }
-function swap(i,v){ const y=act.x[i]; y.e=+v; y.ui=''; y.s.forEach(s => { s.w=''; s.r=''; s.d=false; }); render(); }
+function swap(i,v){ const y=act.x[i]; y.e=+v; y.as=isAs(+v); y.ui=''; y.s.forEach(s => { s.w=''; s.r=''; s.d=false; }); render(); }
 function addSet(i){ act.x[i].s.push(newSet()); render(); }
-function addEx(){ act.x.push({e:+$('ae').value, tr:null, t:'', ui:'', s:[newSet(),newSet(),newSet()]}); render(); }
+function rmSet(i){ const s=act.x[i].s; if (!s.length) return; let k=-1; for (let q=s.length-1;q>=0;q--) if (!s[q].d){ k=q; break; } s.splice(k<0 ? s.length-1 : k, 1); if (err && err.startsWith(i+'-')) err=''; render(); }
+function addEx(){ act.x.push({e:+$('ae').value, as:isAs(+$('ae').value), tr:null, t:'', ui:'', s:[newSet(),newSet(),newSet()]}); render(); }
 function rmEx(i){ act.x.splice(i,1); render(); }
 function radj(d){ rest = d===0 ? 0 : Math.max(Date.now()+1000, rest+d*1000); render(); }
 function setMood(m){ act.f = act.f===m ? null : m; render(); }
@@ -436,7 +445,7 @@ function nextLabel(){
   return `${esc(ex[y.e].n)} · Satz ${nu.j+1}${h.w!==null && t==='w' ? ' · '+nf(h.w)+' kg' : ''}${h.r ? ' × '+h.r+(t==='time'?' s':'') : ''}`;
 }
 function finish(){
-  const x = act.x.map(y => ({e:y.e, s:y.s.filter(s => s.d && !s.wu).map(s => ({w:num(s.w)||0, r:num(s.r)}))})).filter(y => y.s.length);
+  const x = act.x.map(y => ({e:y.e, s:y.s.filter(s => s.d && !s.wu).map(s => ({w:wv(y,s), r:num(s.r)}))})).filter(y => y.s.length);
   if (!x.length){ err='fin'; render(); return; }
   const prs = x.map(y => { const b=bestSet(y.e), m=y.s.reduce((a,s) => score(y.e,s)>score(y.e,a)?s:a); return b && score(y.e,m)>score(y.e,b) ? {e:y.e, m, b} : null; }).filter(Boolean);
   const last = [...hist].reverse().find(h => h.p===act.p);
@@ -458,7 +467,7 @@ function vTrain(){
   if (act){
     const all=act.x.flatMap(y => y.s), tot=all.length, dn=all.filter(s => s.d).length, nu=nextUp();
     const pct = tot ? Math.round(dn/tot*100) : 0;
-    const lv = act.x.reduce((a,y) => a + y.s.filter(s => s.d && !s.wu).reduce((b,s) => b+sv(y.e,{w:num(s.w)||0,r:num(s.r)||0},Date.now()),0), 0);
+    const lv = act.x.reduce((a,y) => a + y.s.filter(s => s.d && !s.wu).reduce((b,s) => b+sv(y.e,{w:wv(y,s),r:num(s.r)||0},Date.now()),0), 0);
     let o = `<div class="cd"><div style="display:flex;justify-content:space-between;align-items:flex-end"><div><div class="ml">Sätze</div><div class="mv">${dn}<small>/ ${tot}</small></div></div><div style="text-align:center"><div class="ml">Erledigt</div><div class="mv" style="color:var(--text-accent)">${pct}<small>%</small></div></div><div style="text-align:right"><div class="ml">Volumen</div><div class="mv">${nf(lv)}<small>kg</small></div></div></div><div class="bar" style="margin-top:12px;height:10px"><div id="pb" data-to="${pct}" style="width:${lastProg}%;background:var(--fill-success)"></div></div></div>`;
     if (rest>Date.now()){
       const rem=(rest-Date.now())/1000, hot=rem<=10;
@@ -476,7 +485,8 @@ function vTrain(){
       ${y.ui==='s' ? `<select onchange="swap(${i},this.value)" style="width:100%;margin-top:8px">${opts(y.e)}</select>` : ''}
       ${y.ui==='p' ? (() => { const q=nextUp(), j=q&&q.i===i?q.j:0, s=y.s[j]||newSet(), w=s.w!==''?num(s.w):(y.s.length?ph(i,j).w:null); return `<div class="mt" style="margin-top:8px"><div style="font-size:13px;font-weight:600">Scheiben für ${w!==null?nf(w)+' kg':'–'}</div>${w!==null?plateViz(w):''}</div>`; })() : ''}
       ${g && g.up ? `<div style="margin-top:6px"><span class="tg" style="background:var(--bg-success);color:var(--text-success)"><i class="ti ti-trending-up"></i> Alles geschafft, heute ${g.lbl}</span></div>` : plateauHint(y.e)}
-      <div class="sr mu" style="font-size:12px"><span>#</span><span>Vorher</span><span style="text-align:center">${t==='bw'?'+kg':'kg'}</span><span style="text-align:center">${t==='time'?'Sek':'Wdh'}</span><span></span></div>`;
+      ${t==='bw' ? `<div class="seg" style="grid-template-columns:1fr 1fr;margin:12px 0 0"><button class="${!y.as?'on':''}" onclick="asSet(${i},false)"><i class="ti ti-weight"></i> Zusatzgewicht</button><button class="${y.as?'on':''}" onclick="asSet(${i},true)"><i class="ti ti-lifebuoy"></i> Hilfsgewicht</button></div>` : ''}
+      <div class="sr mu" style="font-size:12px"><span>#</span><span>Vorher</span><span style="text-align:center">${t==='bw'?(y.as?'Hilfe':'+kg'):'kg'}</span><span style="text-align:center">${t==='time'?'Sek':'Wdh'}</span><span></span></div>`;
       y.s.forEach((s,j) => {
         const ps=p?p[Math.min(j,p.length-1)]:null, h=ph(i,j), cur=nu&&nu.i===i&&nu.j===j;
         const nr = j+1-y.s.slice(0,j).filter(z => z.wu).length, fl = flash===i+'-'+j;
@@ -487,7 +497,7 @@ function vTrain(){
         if (cur) o += `<div class="stp"><button onclick="stepv(${i},${j},'w',-1)">−${nf(st.w)} kg</button><button onclick="stepv(${i},${j},'w',1)">+${nf(st.w)} kg</button><button onclick="stepv(${i},${j},'r',-1)">−${st.r}${t==='time'?' s':''}</button><button onclick="stepv(${i},${j},'r',1)">+${st.r}${t==='time'?' s':''}</button></div>`;
         if (err===i+'-'+j) o += `<div class="er">Trag erst ${t==='w'?'Gewicht und ':''}${t==='time'?'Sekunden':'Wiederholungen'} ein.</div>`;
       });
-      o += `<button class="bt" onclick="addSet(${i})"><i class="ti ti-plus"></i> Satz</button></div>`;
+      o += `<div style="display:grid;grid-template-columns:${y.s.length?'1fr 1fr':'1fr'};gap:8px"><button class="bt" onclick="addSet(${i})"><i class="ti ti-plus"></i> Satz</button>${y.s.length?`<button class="bt" onclick="rmSet(${i})"><i class="ti ti-minus"></i> Satz</button>`:''}</div></div>`;
     });
     o += `<div style="display:flex;gap:6px;margin-bottom:10px"><select id="ae" style="flex:1;min-width:0">${opts()}</select><button onclick="addEx()">Hinzufügen</button></div>
     <div class="cd"><div style="font-weight:600;margin-bottom:6px">Wie läuft's heute?</div>${moodPicker(act.f,'setMood')}<input value="${esc(act.n||'')}" placeholder="Notiz zum Training, z. B. schlecht geschlafen" oninput="act.n=this.value;save()" style="width:100%;margin-top:8px"></div>
@@ -718,9 +728,9 @@ function vEx(){
     o += plateauHint(e);
     if (ss.length){
       // Diagramm: Gewicht → geschätztes Maximum, Körpergewicht → Zusatzgewicht oder Wdh, Zeit → Sekunden
-      const anyW = ss.some(x => x.s.some(s => s.w>0));
+      const anyW = ss.some(x => x.s.some(s => s.w!==0)), anyA = ss.some(x => x.s.some(s => s.w<0));
       const cv = x => t==='w' ? Math.max(...x.s.map(s => e1(s.w,s.r))) : t==='bw' ? (anyW ? Math.max(...x.s.map(s => s.w)) : Math.max(...x.s.map(s => s.r))) : Math.max(...x.s.map(s => s.r));
-      const unit = t==='w' ? 'kg' : t==='bw' ? (anyW?'kg':'Wdh') : 's', title = t==='w' ? 'Geschätztes Maximum (1 Wdh.)' : t==='bw' ? (anyW?'Zusatzgewicht':'Wiederholungen') : 'Längster Satz';
+      const unit = t==='w' ? 'kg' : t==='bw' ? (anyW?'kg':'Wdh') : 's', title = t==='w' ? 'Geschätztes Maximum (1 Wdh.)' : t==='bw' ? (anyW?(anyA?'Zusatz-/Hilfsgewicht (Minus = Hilfe)':'Zusatzgewicht'):'Wiederholungen') : 'Längster Satz';
       const vals=ss.slice(-20).map(cv);
       if (vals.length>1) o += `<div class="cd"><div class="mu">${title}</div>${line(vals,GC[E.g],330,100,Math.round(vals.at(-1))+' '+unit)}</div>`;
       if (BB.includes(E.n) && b && b.w>0) o += `<div class="cd"><div style="font-size:13px;font-weight:600">Scheiben für deinen Bestwert (${nf(b.w)} kg)</div>${plateViz(b.w)}</div>`;
@@ -758,7 +768,7 @@ function vHist(){
     o += `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><span class="ttl2">${esc(hE.p)} bearbeiten</span></div><div class="mu" style="margin-bottom:10px">${dt(hE.d)}</div>`;
     hE.x.forEach((y,i) => { const t=TY(y.e);
       o += `<div class="cd"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-weight:600;font-size:14px">${dot(ex[y.e].g)}${esc(ex[y.e].n)}</span><i class="ti ti-trash cl mu" style="font-size:19px" onclick="hE.x.splice(${i},1);render()"></i></div>
-      <div style="display:grid;grid-template-columns:24px 1fr 1fr 36px;gap:6px;font-size:12px;margin-top:6px" class="mu"><span>#</span><span style="text-align:center">${t==='bw'?'+kg':'kg'}</span><span style="text-align:center">${t==='time'?'Sek':'Wdh'}</span><span></span></div>`;
+      <div style="display:grid;grid-template-columns:24px 1fr 1fr 36px;gap:6px;font-size:12px;margin-top:6px" class="mu"><span>#</span><span style="text-align:center">${t==='bw'?'kg (− = Hilfe)':'kg'}</span><span style="text-align:center">${t==='time'?'Sek':'Wdh'}</span><span></span></div>`;
       y.s.forEach((s,j) => { o += `<div style="display:grid;grid-template-columns:24px 1fr 1fr 36px;gap:6px;align-items:center;margin-top:6px"><span class="mu" style="text-align:center">${j+1}</span><input inputmode="decimal" value="${s.w}" oninput="hE.x[${i}].s[${j}].w=this.value" style="text-align:center;width:100%"><input inputmode="numeric" value="${s.r}" oninput="hE.x[${i}].s[${j}].r=this.value" style="text-align:center;width:100%"><i class="ti ti-x cl mu" style="font-size:18px;text-align:center" onclick="hE.x[${i}].s.splice(${j},1);render()"></i></div>`; });
       o += `<button class="bt" style="height:38px" onclick="hE.x[${i}].s.push({w:'',r:''});render()"><i class="ti ti-plus"></i> Satz</button></div>`; });
     o += `<div class="cd"><div style="font-weight:600;margin-bottom:6px">Tagesform & Notiz</div>${moodPicker(hE.f,'hMood')}<input value="${esc(hE.n)}" placeholder="Notiz" oninput="hE.n=this.value" style="width:100%;margin-top:8px"></div>
